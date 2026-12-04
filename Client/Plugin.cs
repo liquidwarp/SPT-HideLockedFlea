@@ -1,23 +1,15 @@
 using BepInEx;
-using BepInEx.Logging;
+using BepInEx.Unity.IL2CPP;
+using SPTushonka.Reflection.Patching;
 
 namespace Liquidwarp.HideLockedFlea.Client;
 
 [BepInPlugin(MyModInfo.MOD_GUID, MyModInfo.MOD_NAME, MyModInfo.MOD_VERSION)]
-[BepInDependency("com.SPT.core", MyModInfo.CLIENT_SPT_VERSION)]
-public class Plugin : BaseUnityPlugin
+[BepInDependency("com.sptushonka.custom", MyModInfo.CLIENT_SPT_VERSION)]
+public class Plugin : BasePlugin
 {
-    public static ManualLogSource LogSource;
-
-    private void Awake()
+    public override void Load()
     {
-        LogSource = Logger;
-
-        new GetOffersPatch().Enable();
-        new FleaRequestPatch().Enable();
-        new SaveRuleAsDefaultPatch().Enable();
-        new ClearSavedFiltersPatch().Enable();
-        new FilterWindowAwakePatch().Enable();
-        new FilterWindowShowPatch().Enable();
+        new PatchManager(this, autoPatch: true).EnablePatches();
     }
 }

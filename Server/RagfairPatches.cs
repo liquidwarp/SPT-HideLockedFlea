@@ -19,25 +19,30 @@ using SPTarkov.Server.Core.Services.Ragfair;
 
 namespace Liquidwarp.HideLockedFlea.Server;
 
-internal static class CurrentSearch
+internal struct CurrentSearch
 {
-    [ThreadStatic] public static bool HideLocked;
-    [ThreadStatic] public static TraderLocks? TraderLocks;
+    [ThreadStatic] public static CurrentSearch Active;
+    public bool HideLocked;
+    public OfferLocks? OfferLocks;
 }
 
-internal sealed class TraderLocks(Dictionary<MongoId, TraderAssort> traderAssorts, PmcData? pmcProfile)
+internal sealed class OfferLocks(Dictionary<MongoId, TraderAssort> traderAssorts, PmcData? pmcProfile)
 {
     private readonly Dictionary<MongoId, HashSet<MongoId>> _assortIds =
         traderAssorts.ToDictionary(pair => pair.Key, pair => pair.Value.Items.Select(item => item.Id).ToHashSet());
 
-    public bool IsLocked(RagfairOffer offer)
+    public bool IsLocked(RagfairOffer offer, RagfairLevelService? levels = null)
     {
         if (!offer.IsTraderOffer())
-            return false;
+            return PlayerOfferLocked(offer, pmcProfile, levels);
         var seller = offer.User.Id;
         return !_assortIds.TryGetValue(seller, out var ids) || !ids.Contains(offer.Root)
             || TraderUnavailable(offer, pmcProfile) || HasQuestLockedItem(offer, traderAssorts[seller]);
     }
+
+    // SPT marks search-result copies. Category counts and ID lookups can see the original offer.
+    internal static bool PlayerOfferLocked(RagfairOffer offer, PmcData? profile, RagfairLevelService? levels) =>
+        offer.Locked == true || (levels != null && offer.Items is { } items && levels.IsLocked(items, profile?.Info?.Level ?? 0, out _));
 
     internal static bool TraderUnavailable(RagfairOffer offer, PmcData? profile) =>
         profile?.TradersInfo?.TryGetValue(offer.User.Id, out var trader) == true
@@ -67,17 +72,21 @@ public class GetOfferByInternalIdPatch : AbstractPatch
 {
     private static Func<MongoId, RagfairOffer, bool> _isLocked = null!;
 
-    public GetOfferByInternalIdPatch(TradersTable traders, RagfairConfig flea, TraderAssortHelper assorts, ProfileHelper profiles)
+    public GetOfferByInternalIdPatch(TradersTable traders, RagfairConfig flea, TraderAssortHelper assorts, ProfileHelper profiles, RagfairLevelService levels)
     {
         _isLocked = (sessionId, offer) =>
         {
+            var profile = profiles.GetPmcProfile(sessionId);
+            if (!offer.IsTraderOffer())
+                return OfferLocks.PlayerOfferLocked(offer, profile, levels);
+
             var seller = offer.User.Id;
             if (!traders.ContainsKey(seller) || !flea.Traders.ContainsKey(seller)
-                || TraderLocks.TraderUnavailable(offer, profiles.GetPmcProfile(sessionId)))
+                || OfferLocks.TraderUnavailable(offer, profile))
                 return true;
 
             var assort = assorts.GetAssort(sessionId, seller, showLockedAssorts: true);
-            return !assort.Items.Exists(item => item.Id == offer.Root) || TraderLocks.HasQuestLockedItem(offer, assort);
+            return !assort.Items.Exists(item => item.Id == offer.Root) || OfferLocks.HasQuestLockedItem(offer, assort);
         };
     }
 
@@ -87,7 +96,7 @@ public class GetOfferByInternalIdPatch : AbstractPatch
     [PatchPostfix]
     public static void Postfix(MongoId sessionId, ref RagfairOffer? __result)
     {
-        if (__result is { } offer && offer.IsTraderOffer() && ProfileSettings.HideLocked(sessionId) && _isLocked(sessionId, offer))
+        if (__result is { } offer && ProfileSettings.HideLocked(sessionId) && _isLocked(sessionId, offer))
             __result = null;
     }
 }
@@ -99,14 +108,14 @@ public class GetOffersPatch : AbstractPatch
         AccessTools.Method(typeof(RagfairController), nameof(RagfairController.GetOffers));
 
     [PatchPrefix]
-    public static void Prefix(MongoId sessionID) => CurrentSearch.HideLocked = ProfileSettings.HideLocked(sessionID);
+    internal static void Prefix(MongoId sessionID, out CurrentSearch __state)
+    {
+        __state = CurrentSearch.Active;
+        CurrentSearch.Active = new() { HideLocked = ProfileSettings.HideLocked(sessionID) };
+    }
 
     [PatchFinalizer]
-    public static void Finalizer()
-    {
-        CurrentSearch.HideLocked = false;
-        CurrentSearch.TraderLocks = null;
-    }
+    internal static void Finalizer(CurrentSearch __state) => CurrentSearch.Active = __state;
 }
 
 [Injectable]
@@ -119,8 +128,8 @@ public class GetOffersForSearchTypePatch : AbstractPatch
     [PatchPostfix]
     public static void Postfix(Dictionary<MongoId, TraderAssort> traderAssorts, PmcData pmcProfile)
     {
-        if (CurrentSearch.HideLocked)
-            CurrentSearch.TraderLocks = new TraderLocks(traderAssorts, pmcProfile);
+        if (CurrentSearch.Active.HideLocked)
+            CurrentSearch.Active.OfferLocks = new OfferLocks(traderAssorts, pmcProfile);
     }
 }
 
@@ -134,21 +143,25 @@ public class AddIndexValueToOffersPatch : AbstractPatch
     public static void Postfix(IEnumerable<RagfairOffer> offers)
     {
         // GetOffers passes its results list here. Keep SPT's numeric IDs, then filter before sorting and paging.
-        if (CurrentSearch.TraderLocks is { } locks && offers is List<RagfairOffer> results)
-            results.RemoveAll(locks.IsLocked);
+        if (CurrentSearch.Active.OfferLocks is { } locks && offers is List<RagfairOffer> results)
+            results.RemoveAll(offer => locks.IsLocked(offer));
     }
 }
 
 [Injectable]
 public class GetCategoriesFromOffersPatch : AbstractPatch
 {
+    private static RagfairLevelService _levels = null!;
+
+    public GetCategoriesFromOffersPatch(RagfairLevelService levels) => _levels = levels;
+
     protected override MethodBase GetTargetMethod() =>
         AccessTools.Method(typeof(RagfairCategoriesService), nameof(RagfairCategoriesService.GetCategoriesFromOffers));
 
     [PatchPrefix]
     public static void Prefix(ref IEnumerable<RagfairOffer> offers)
     {
-        if (CurrentSearch.TraderLocks is { } traderLocks)
-            offers = offers.Where(offer => !traderLocks.IsLocked(offer));
+        if (CurrentSearch.Active.OfferLocks is { } locks)
+            offers = offers.Where(offer => !locks.IsLocked(offer, _levels));
     }
 }

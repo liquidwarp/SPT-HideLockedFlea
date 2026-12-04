@@ -96,13 +96,13 @@ public class OfferFilteringTests
 
     [TestCase(OfferCreator.Player)]
     [TestCase(OfferCreator.FakePlayer)]
-    public void TierLockedPlayerOffersSurviveEvenWhenTheTraderListingForTheSameItemIsLocked(OfferCreator creator)
+    public void SearchHidesTheMarkedPlayerOfferAndKeepsTheUnlockedTraderListing(OfferCreator creator)
     {
-        var trader = _market.Offer(loyalty: 4);
+        var trader = _market.Offer();
         var player = _market.Offer(creator);
         player.Locked = true;
 
-        Assert.That(_market.Search(_market.Session, trader, player), Is.EqualTo(new[] { player }));
+        Assert.That(_market.Search(_market.Session, trader, player), Is.EqualTo(new[] { trader }));
         Assert.That(player.Locked, Is.True);
     }
 

@@ -15,13 +15,15 @@ internal class FleaFilterServices
         PlayerPrefs.Save();
     }
 
-    public virtual UpdatableToggle DuplicateToggle(UpdatableToggle original, string name, string label)
+    public static UpdatableToggle DuplicateToggle(UpdatableToggle original, string name, string label)
     {
         var copy = Object.Instantiate(original, original.transform.parent, false);
         copy.name = name;
         copy.transform.SetSiblingIndex(original.transform.GetSiblingIndex() + 1);
 
-        copy.GetComponentInChildren<LocalizedText>(true)?.LocalizationKey = label;
+        var text = copy.GetComponentInChildren<LocalizedText>(true);
+        if (text != null)
+            text.LocalizationKey = label;
         return copy;
     }
 }

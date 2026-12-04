@@ -63,7 +63,7 @@ internal sealed class FleaMarket
 
     public List<RagfairOffer> Search(MongoId session, params RagfairOffer[] offers)
     {
-        GetOffersPatch.Prefix(session);
+        GetOffersPatch.Prefix(session, out var previous);
         try
         {
             List<RagfairOffer> results = [.. offers];
@@ -73,7 +73,7 @@ internal sealed class FleaMarket
         }
         finally
         {
-            GetOffersPatch.Finalizer();
+            GetOffersPatch.Finalizer(previous);
         }
     }
 }

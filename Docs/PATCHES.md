@@ -1,0 +1,39 @@
+# Harmony patch inventory
+
+Hide Locked Flea patches **11 runtime targets** on SPT 5.0 BE `0208cf7` and EFT `1.3.5.1.48982`. Six run on the IL2CPP client and five on the SPT server. A prefix and finalizer on the same method count as one target. [Client registration](../Client/Plugin.cs) · [Server registration](../Server/Mod.cs)
+
+## Client filter window and preferences
+
+Each flea view has its own current choice. **Remember selected** writes that view’s choice to its existing `Liquidwarp.HideLockedFlea.DefaultFilterRule_<view>` PlayerPrefs key. Closing the flea discards temporary choices. [Client patches](../Client/RagfairPatches.cs) · [Toggle and preference access](../Client/FleaFilterServices.cs)
+
+| Patch | Target | Hook | Feature |
+| --- | --- | --- | --- |
+| `FilterWindowAwakePatch` | `RagfairFilterWindow.Awake()` | Prefix | Clones the “Only functional” toggle and registers this window’s Apply and Reset listeners before EFT registers its own. Apply requests a refresh when the choice changes. Reset clears it for All Offers and Wish List. |
+| `FilterWindowShowPatch` | `RagfairFilterWindow.Show(RagFair)` | Postfix | Displays the active view’s choice on the window that opened, without firing a change event. |
+| `SaveRuleAsDefaultPatch` | `RagFair.SaveRuleAsDefault()` | Postfix | Saves the checkbox with EFT’s other defaults when Apply or Reset saves the rule. |
+| `RagfairScreenClosePatch` | `RagfairScreen.Close()` | Postfix | Clears the current choices so the next visit reads the saved defaults. |
+
+On build 48982, `RagfairScreen.ToggleFilterWindow` inlines the two-argument positioning overload and calls `Show(RagFair)` at RVA `0x195F903`. Apply and Reset call `SaveRuleAsDefault` at `0x193A8AE` and `0x193AA74`. The screen’s `Close` override clears the saved-rule dictionary inline, so patching `RagFair.ClearSavedFilters` would miss screen closure. The client tests check the three direct calls in the installed native binary as well as the wrapper bindings. [Binding and native call tests](../Tests/Client/PatchBindingTests.cs)
+
+## Client flea requests
+
+| Patch | Target | Hook | Feature |
+| --- | --- | --- | --- |
+| `GetOffersPatch` | `RagFair.GetOffers(bool, FilterRule)` | Prefix + finalizer | Reads the view from the queued rule and scopes its choice to synchronous request construction. Restores the prior thread-local value when EFT returns its task or throws. |
+| `FleaRequestPatch` | `BackendRequestParams.CreateFromLegacyParams(SendRequest)` | Postfix | Adds `?hideLockedFlea=1` or `0` to the outgoing flea search path. Numeric offer lookups use All Offers, the view EFT selects for that search. |
+
+The native search builds its request before awaiting the response. In the disposable-client smoke test, the original `RagFair.GetOffers` and `EftClientBackendSession.FindById` paths both reached the patched factory. The server reads the flag from each request, including EFT’s retry form. [Client settings tests](../Tests/Client/FilterSettingsTests.cs) · [Server request settings](../Server/SettingsRouter.cs)
+
+## Server search results, counts, and numeric lookup
+
+The filter checks each trader’s availability, loyalty requirement, and quest locks against the requesting PMC’s assort. Exhausted stock and purchase limits do not hide an otherwise unlocked offer. For player offers, SPT flags tier-locked copies in search results. Category counts and numeric lookups can read the shared originals, so the filter also checks those offers with SPT’s `RagfairLevelService` at the requesting PMC’s level. [Server patches](../Server/RagfairPatches.cs) · [Offer filtering tests](../Tests/Server/OfferFilteringTests.cs)
+
+| Patch | Target | Hook | Feature |
+| --- | --- | --- | --- |
+| `GetOffersPatch` | `RagfairController.GetOffers` | Prefix + finalizer | Opens the request’s filter scope and restores any outer search on return or exception. |
+| `GetOffersForSearchTypePatch` | `RagfairController.GetOffersForSearchType` | Postfix | Builds a per-trader index from SPT’s displayable assorts and the requesting PMC when filtering is enabled. |
+| `AddIndexValueToOffersPatch` | `RagfairController.AddIndexValueToOffers` | Postfix | Removes locked trader offers and tier-locked player offers after SPT assigns numeric IDs and before sorting, counting, and paging. A visible row keeps its lookup ID. |
+| `GetCategoriesFromOffersPatch` | `RagfairCategoriesService.GetCategoriesFromOffers` | Prefix | Applies the same lock checks to the offer pool used for category counts, including categories outside the current page. |
+| `GetOfferByInternalIdPatch` | `RagfairController.GetOfferByInternalId` | Postfix | Checks trader unlocks or the player offer’s flea tier. A hidden offer returns the stock missing-offer response. |
+
+The server integration tests load the mod through SPT’s dependency injection, install its patches, and exercise the installed controller and numeric lookup route. [Server integration tests](../Tests/Server/SearchIntegrationTests.cs)

@@ -7,8 +7,8 @@
         <InstallMod Condition="'$(InstallServerMod)' == 'True'">True</InstallMod>
     </PropertyGroup>
 
+    <Import Project="ServerReferences.props" />
     <ItemGroup>
-        <PackageReference Include="SPTushonka.Reflection" Version="$(SPTPackageVersion)" />
-        <PackageReference Include="SPTushonka.Server.Core" Version="$(SPTPackageVersion)" />
+        <InternalsVisibleTo Include="$(Authors)-HideLockedFlea.Tests" />
     </ItemGroup>
 </Project>
