@@ -1,0 +1,11 @@
+<Project>
+    <ItemGroup>
+        <FrameworkReference Include="Microsoft.AspNetCore.App" />
+        <Reference Include="$(SPTPath)\SPT_Runtime\SPTarkov.Common.dll" />
+        <Reference Include="$(SPTPath)\SPT_Runtime\SPTarkov.DI.dll" />
+        <Reference Include="$(SPTPath)\SPT_Runtime\SPTarkov.Server.Core.dll" />
+        <Reference Include="$(SPTPath)\SPT_Runtime\SPTarkov.Reflection.dll" />
+        <Reference Include="$(SPTPath)\SPT_Runtime\0Harmony.dll" />
+        <Reference Include="$(SPTPath)\SPT_Runtime\SemanticVersioning.dll" />
+    </ItemGroup>
+</Project>

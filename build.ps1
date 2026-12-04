@@ -1,5 +1,5 @@
 param(
-    [string]$SPTPath = 'D:\SPT\4.1 Fika',
+    [string]$SPTPath = 'D:\SPT\5.0 BE 48982-0208cf7-20261203',
 
     [ValidateSet('Debug', 'Release')]
     [string]$Configuration = 'Release',
@@ -17,10 +17,11 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-if (-not (Test-Path "$SPTPath\EscapeFromTarkov_Data\Managed\Assembly-CSharp.dll")) {
-    throw "SPT not found at '$SPTPath'"
+if (-not (Test-Path -LiteralPath "$SPTPath\BepInEx\interop\Assembly-CSharp.dll")) {
+    throw "SPT 5.0 IL2CPP interop assemblies not found at '$SPTPath'"
 }
 
+$SPTPath = (Resolve-Path -LiteralPath $SPTPath).Path
 $buildArgs = @(
     "$PSScriptRoot\HideLockedFlea.slnx"
     "-c", $Configuration
@@ -34,6 +35,7 @@ dotnet build @buildArgs
 if ($LASTEXITCODE -ne 0) { throw "dotnet build failed ($LASTEXITCODE)" }
 
 if ($Test) {
+    $env:HIDELOCKEDFLEA_TEST_SPT_PATH = $SPTPath
     dotnet test "$PSScriptRoot\Tests\HideLockedFlea.Tests.csproj" -c $Configuration "-p:SPTPath=$SPTPath"
     if ($LASTEXITCODE -ne 0) { throw "Mod tests failed ($LASTEXITCODE)" }
 }

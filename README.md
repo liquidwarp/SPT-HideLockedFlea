@@ -8,9 +8,9 @@ The flea market lists trader offers locked behind loyalty levels, quests, or tra
 
 This mod removes them from search results as returned by the server, so you only see what you can buy.
 
-Exceptions that remain visible with this mod installed:
-- Items that have their stock exhausted (already bought the max limit today).
-- Items locked by tiered flea if it is enabled.
+When tiered flea is enabled, the filter also hides player offers that SPT’s item or category rules lock for your PMC. Offers with a level requirement appear once you reach that level. Trader offers still use their own unlock rules.
+
+Offers with exhausted stock or a reached purchase limit remain visible if you meet their unlock requirements.
 
 ## Settings
 

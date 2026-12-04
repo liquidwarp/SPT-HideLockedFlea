@@ -4,7 +4,7 @@ using System.Reflection;
 using EFT.UI;
 using EFT.UI.Ragfair;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 
 namespace Liquidwarp.HideLockedFlea.Client;
 
@@ -27,6 +27,8 @@ internal static class HideLockedSetting
 
     public static void SaveAsDefault(EViewListType view) => FleaFilterServices.Current.SavePreference(Key(view), Get(view) ? 1 : 0);
 
+    public static bool Reset(EViewListType view) => view is (EViewListType.AllOffers or EViewListType.WishList) && Set(view, DefaultValue);
+
     public static void ClearCurrent() => CurrentValues.Clear();
 
     private static bool GetDefault(EViewListType view) => FleaFilterServices.Current.ReadPreference(Key(view), DefaultValue ? 1 : 0) == 1;
@@ -43,10 +45,12 @@ public class GetOffersPatch : ModulePatch
         AccessTools.Method(typeof(RagFair), nameof(RagFair.GetOffers), [typeof(bool), typeof(FilterRule)]);
 
     [PatchPrefix]
-    public static void Prefix(FilterRule filterRule, out bool __state)
+    public static void Prefix(FilterRule filterRule, out bool __state) => Enter(filterRule.ViewListType, out __state);
+
+    internal static void Enter(EViewListType view, out bool previous)
     {
-        __state = HideLocked;
-        HideLocked = HideLockedSetting.Get(filterRule.ViewListType);
+        previous = HideLocked;
+        HideLocked = HideLockedSetting.Get(view);
     }
 
     [PatchFinalizer]
@@ -56,27 +60,23 @@ public class GetOffersPatch : ModulePatch
 public class FleaRequestPatch : ModulePatch
 {
     protected override MethodBase GetTargetMethod() =>
-        AccessTools.Method(typeof(BackendRequestParams), nameof(BackendRequestParams.CreateFromLegacyParams));
+        AccessTools.DeclaredMethod(typeof(BackendRequestParams), nameof(BackendRequestParams.CreateFromLegacyParams), [typeof(SendRequest)]);
 
     [PatchPostfix]
     public static void Postfix(BackendRequestParams __result)
     {
-        bool hideLocked;
-        switch (__result.BackendMethod)
-        {
-            case "/client/ragfair/find":
-                hideLocked = GetOffersPatch.HideLocked;
-                break;
-            case "/client/ragfair/offer/findbyid":
-                // EFT switches to All Offers before looking up a numeric ID.
-                hideLocked = HideLockedSetting.Get(EViewListType.AllOffers);
-                break;
-            default:
-                return;
-        }
-
-        __result.BackendMethod += hideLocked ? "?hideLockedFlea=1" : "?hideLockedFlea=0";
+        if (FilteredPath(__result.BackendMethod) is { } path)
+            __result.BackendMethod = path;
     }
+
+    internal static string FilteredPath(string path) => path switch
+    {
+        "/client/ragfair/find" => GetOffersPatch.HideLocked ? "/client/ragfair/find?hideLockedFlea=1" : "/client/ragfair/find?hideLockedFlea=0",
+        // EFT switches to All Offers before looking up a numeric ID.
+        "/client/ragfair/offer/findbyid" => HideLockedSetting.Get(EViewListType.AllOffers)
+            ? "/client/ragfair/offer/findbyid?hideLockedFlea=1" : "/client/ragfair/offer/findbyid?hideLockedFlea=0",
+        _ => null
+    };
 }
 
 public class SaveRuleAsDefaultPatch : ModulePatch
@@ -88,10 +88,10 @@ public class SaveRuleAsDefaultPatch : ModulePatch
     public static void Postfix(RagFair __instance) => HideLockedSetting.SaveAsDefault(__instance.FilterRule.ViewListType);
 }
 
-public class ClearSavedFiltersPatch : ModulePatch
+public class RagfairScreenClosePatch : ModulePatch
 {
     protected override MethodBase GetTargetMethod() =>
-        AccessTools.Method(typeof(RagFair), nameof(RagFair.ClearSavedFilters));
+        AccessTools.DeclaredMethod(typeof(RagfairScreen), nameof(RagfairScreen.Close), Type.EmptyTypes);
 
     [PatchPostfix]
     public static void Postfix() => HideLockedSetting.ClearCurrent();
@@ -101,41 +101,40 @@ public class FilterWindowAwakePatch : ModulePatch
 {
     private const string Label = "Hide locked offers";
 
-    private static readonly AccessTools.FieldRef<RagfairFilterWindow, RagFair> RagfairRef =
-        AccessTools.FieldRefAccess<RagfairFilterWindow, RagFair>("_ragfair");
-
-    internal static UpdatableToggle HideLockedToggle;
+    internal const string ToggleName = "HideLocked";
 
     protected override MethodBase GetTargetMethod() =>
         AccessTools.Method(typeof(RagfairFilterWindow), nameof(RagfairFilterWindow.Awake));
 
     [PatchPrefix]
-    public static void Prefix(RagfairFilterWindow __instance, UpdatableToggle ____onlyFunctional, DefaultUIButton ____applyButton, DefaultUIButton ____resetButton)
+    public static void Prefix(RagfairFilterWindow __instance)
     {
-        HideLockedToggle = FleaFilterServices.Current.DuplicateToggle(____onlyFunctional, "HideLocked", Label);
+        var toggle = FleaFilterServices.DuplicateToggle(__instance._onlyFunctional, ToggleName, Label);
 
-        ____applyButton.OnClick.AddListener(() => SetHideLocked(RagfairRef(__instance), HideLockedToggle.isOn));
-        ____resetButton.OnClick.AddListener(() =>
+        __instance._applyButton.OnClick.AddListener(() =>
         {
-            var ragfair = RagfairRef(__instance);
-            if (ragfair.FilterRule.ViewListType is EViewListType.AllOffers or EViewListType.WishList)
-                SetHideLocked(ragfair, HideLockedSetting.DefaultValue);
+            var ragfair = __instance._ragfair;
+            if (HideLockedSetting.Set(ragfair.FilterRule.ViewListType, toggle.isOn))
+                ragfair.ForceNextUpdate = true;
         });
-    }
-
-    private static void SetHideLocked(RagFair ragfair, bool hideLocked)
-    {
-        if (HideLockedSetting.Set(ragfair.FilterRule.ViewListType, hideLocked))
-            ragfair.ForceNextUpdate = true;
+        __instance._resetButton.OnClick.AddListener(() =>
+        {
+            var ragfair = __instance._ragfair;
+            if (HideLockedSetting.Reset(ragfair.FilterRule.ViewListType))
+                ragfair.ForceNextUpdate = true;
+        });
     }
 }
 
 public class FilterWindowShowPatch : ModulePatch
 {
     protected override MethodBase GetTargetMethod() =>
-        AccessTools.Method(typeof(RagfairFilterWindow), nameof(RagfairFilterWindow.Show));
+        AccessTools.DeclaredMethod(typeof(RagfairFilterWindow), nameof(RagfairFilterWindow.Show), [typeof(RagFair)]);
 
     [PatchPostfix]
-    public static void Postfix(RagFair ragfair) =>
-        FilterWindowAwakePatch.HideLockedToggle.UpdateValue(HideLockedSetting.Get(ragfair.FilterRule.ViewListType), sendCallback: false);
+    public static void Postfix(RagfairFilterWindow __instance, RagFair ragfair)
+    {
+        var toggle = __instance._onlyFunctional.transform.parent.Find(FilterWindowAwakePatch.ToggleName).GetComponent<UpdatableToggle>();
+        toggle.SetIsOnWithoutNotify(HideLockedSetting.Get(ragfair.FilterRule.ViewListType));
+    }
 }

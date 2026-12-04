@@ -5,9 +5,8 @@
         <ModName>HideLockedFlea</ModName>
         <ModGuidPrefix>net.liquidwarp</ModGuidPrefix>
         <Version>1.1.0</Version>
-        <ClientSPTVersion>4.1.6</ClientSPTVersion>
-        <ServerSPTVersion>~4.1.6</ServerSPTVersion>
-        <SPTPackageVersion>4.1.6</SPTPackageVersion>
+        <ClientSPTVersion>5.0.0</ClientSPTVersion>
+        <ServerSPTVersion>~5.0.0-BLEEDINGEDGEMODS</ServerSPTVersion>
         <Product>$(ModName)</Product>
         <RootNamespace>$(Authors).$(MSBuildProjectName)</RootNamespace>
         <AssemblyName>$(Authors)-$(MSBuildProjectName)</AssemblyName>
