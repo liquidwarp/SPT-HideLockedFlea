@@ -1,6 +1,6 @@
 # Harmony patch inventory
 
-Hide Locked Flea patches **11 runtime targets** on SPT 5.0 BE `0208cf7` and EFT `1.3.5.1.48982`. Six run on the IL2CPP client and five on the SPT server. A prefix and finalizer on the same method count as one target. [Client registration](../Client/Plugin.cs) · [Server registration](../Server/Mod.cs)
+Hide Locked Flea patches **11 runtime targets** on SPT 5.0 BE `c8ab681` and EFT `1.3.5.1.48982`. Six run on the IL2CPP client and five on the SPT server. A prefix and finalizer on the same method count as one target. [Client registration](../Client/Plugin.cs) · [Server registration](../Server/Mod.cs)
 
 ## Client filter window and preferences
 
