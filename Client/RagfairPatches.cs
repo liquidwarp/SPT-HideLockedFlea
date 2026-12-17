@@ -59,6 +59,11 @@ public class GetOffersPatch : ModulePatch
 
 public class FleaRequestPatch : ModulePatch
 {
+    private const string SearchPath = "/client/ragfair/find";
+    private const string LookupPath = "/client/ragfair/offer/findbyid";
+    private const string FilterOn = "?hideLockedFlea=1";
+    private const string FilterOff = "?hideLockedFlea=0";
+
     protected override MethodBase GetTargetMethod() =>
         AccessTools.DeclaredMethod(typeof(BackendRequestParams), nameof(BackendRequestParams.CreateFromLegacyParams), [typeof(SendRequest)]);
 
@@ -71,10 +76,9 @@ public class FleaRequestPatch : ModulePatch
 
     internal static string? FilteredPath(string? path) => path switch
     {
-        "/client/ragfair/find" => GetOffersPatch.HideLocked ? "/client/ragfair/find?hideLockedFlea=1" : "/client/ragfair/find?hideLockedFlea=0",
+        SearchPath => GetOffersPatch.HideLocked ? SearchPath + FilterOn : SearchPath + FilterOff,
         // EFT switches to All Offers before looking up a numeric ID.
-        "/client/ragfair/offer/findbyid" => HideLockedSetting.Get(EViewListType.AllOffers)
-            ? "/client/ragfair/offer/findbyid?hideLockedFlea=1" : "/client/ragfair/offer/findbyid?hideLockedFlea=0",
+        LookupPath => HideLockedSetting.Get(EViewListType.AllOffers) ? LookupPath + FilterOn : LookupPath + FilterOff,
         _ => null
     };
 }

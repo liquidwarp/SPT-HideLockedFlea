@@ -27,7 +27,7 @@ internal struct CurrentSearch
     public OfferLocks? OfferLocks;
 }
 
-internal sealed class OfferLocks(Dictionary<MongoId, TraderAssort> traderAssorts, PmcData? pmcProfile, RagfairLevelService levels)
+internal sealed class OfferLocks(Dictionary<MongoId, TraderAssort> traderAssorts, PmcData? pmcProfile, RagfairLevelService? levels)
 {
     private readonly Dictionary<MongoId, HashSet<MongoId>> _assortIds =
         traderAssorts.ToDictionary(pair => pair.Key, pair => pair.Value.Items.Select(item => item.Id).ToHashSet());
@@ -46,15 +46,30 @@ internal sealed class OfferLocks(Dictionary<MongoId, TraderAssort> traderAssorts
             || TraderUnavailable(offer, pmcProfile) || HasQuestLockedItem(offer, traderAssorts[seller]);
     }
 
+    // A numeric lookup can outlive the search. Recheck just this seller against the current profile.
+    public static bool IsLockedOnLookup(MongoId sessionId, RagfairOffer offer, PmcData? profile,
+        TradersTable traders, RagfairConfig flea, TraderAssortHelper assorts, RagfairLevelService levels)
+    {
+        if (!offer.IsTraderOffer())
+            return PlayerOfferLocked(offer, profile, levels);
+
+        var seller = offer.User.Id;
+        if (!traders.ContainsKey(seller) || !flea.Traders.ContainsKey(seller) || TraderUnavailable(offer, profile))
+            return true;
+
+        var assort = assorts.GetAssort(sessionId, seller, showLockedAssorts: true);
+        return !assort.Items.Exists(item => item.Id == offer.Root) || HasQuestLockedItem(offer, assort);
+    }
+
     // On BE 64eb88e even search results can lack a lock flag for level-restricted offers.
-    internal static bool PlayerOfferLocked(RagfairOffer offer, PmcData? profile, RagfairLevelService? levels) =>
+    private static bool PlayerOfferLocked(RagfairOffer offer, PmcData? profile, RagfairLevelService? levels) =>
         offer.Locked == true || (levels != null && offer.Items is { } items && levels.IsLocked(items, profile?.Info?.Level ?? 0, out _));
 
-    internal static bool TraderUnavailable(RagfairOffer offer, PmcData? profile) =>
+    private static bool TraderUnavailable(RagfairOffer offer, PmcData? profile) =>
         profile?.TradersInfo?.TryGetValue(offer.User.Id, out var trader) == true
         && (trader.Unlocked == false || trader.Disabled == true || trader.LoyaltyLevel < offer.LoyaltyLevel);
 
-    internal static bool HasQuestLockedItem(RagfairOffer offer, TraderAssort assort)
+    private static bool HasQuestLockedItem(RagfairOffer offer, TraderAssort assort)
     {
         bool IsFlagged(MongoId id) => assort.BarterScheme.TryGetValue(id, out var alternatives)
             && alternatives.Any(barters => barters.Any(barter => barter.SptQuestLocked == true));
@@ -83,20 +98,8 @@ public class GetOfferByInternalIdPatch : AbstractPatch
         RagfairLevelService levels, RagfairOfferService offers)
     {
         _offers = offers;
-        _isLocked = (sessionId, offer) =>
-        {
-            var profile = profiles.GetPmcProfile(sessionId);
-            if (!offer.IsTraderOffer())
-                return OfferLocks.PlayerOfferLocked(offer, profile, levels);
-
-            var seller = offer.User.Id;
-            if (!traders.ContainsKey(seller) || !flea.Traders.ContainsKey(seller)
-                || OfferLocks.TraderUnavailable(offer, profile))
-                return true;
-
-            var assort = assorts.GetAssort(sessionId, seller, showLockedAssorts: true);
-            return !assort.Items.Exists(item => item.Id == offer.Root) || OfferLocks.HasQuestLockedItem(offer, assort);
-        };
+        _isLocked = (sessionId, offer) => OfferLocks.IsLockedOnLookup(sessionId, offer,
+            profiles.GetPmcProfile(sessionId), traders, flea, assorts, levels);
     }
 
     protected override MethodBase GetTargetMethod() =>

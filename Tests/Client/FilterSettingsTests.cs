@@ -95,7 +95,8 @@ public class FilterSettingsTests
         try
         {
             Assert.That(FleaRequestPatch.FilteredPath(lookup), Is.EqualTo(expected));
-            Assert.That(FleaRequestPatch.FilteredPath("/client/ragfair/find"), Does.EndWith(wish ? "=1" : "=0"));
+            Assert.That(FleaRequestPatch.FilteredPath("/client/ragfair/find"),
+                Is.EqualTo("/client/ragfair/find?hideLockedFlea=" + (wish ? "1" : "0")));
             Assert.That(FleaRequestPatch.FilteredPath("/client/ragfair/itemMarketPrice"), Is.Null);
         }
         finally

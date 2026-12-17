@@ -1,4 +1,5 @@
 using NUnit.Framework;
+using SPTarkov.Server.Core.Models.Eft.Ragfair;
 using SPTarkov.Server.Core.Models.Enums;
 
 namespace Liquidwarp.HideLockedFlea.Server.Tests;
@@ -8,8 +9,12 @@ public class OfferFilteringTests
 {
     private readonly FleaMarket _market = new();
 
-    [SetUp]
-    public async Task EnableFilter() => await _market.SetFilter(_market.Session, true);
+    private List<RagfairOffer> Visible(params RagfairOffer[] offers)
+    {
+        // SearchIntegrationTests exercises SPT's level service and request scope.
+        var locks = new OfferLocks(_market.Assorts, _market.Profile, levels: null);
+        return offers.Where(offer => !locks.IsLocked(offer)).ToList();
+    }
 
     [TestCase(true, false, 1, 2, false)]
     [TestCase(true, false, 2, 2, true)]
@@ -26,7 +31,7 @@ public class OfferFilteringTests
         _market.TraderInfo.LoyaltyLevel = loyalty;
         var offer = _market.Offer(loyalty: required);
 
-        Assert.That(_market.Search(_market.Session, offer).Contains(offer), Is.EqualTo(visible));
+        Assert.That(Visible(offer).Contains(offer), Is.EqualTo(visible));
     }
 
     [TestCase(false)]
@@ -38,7 +43,7 @@ public class OfferFilteringTests
         var missing = _market.Offer();
         _market.Assort.Items.RemoveAll(item => item.Id == missing.Root);
 
-        Assert.That(_market.Search(_market.Session, missing, available), Is.EqualTo(new[] { available }));
+        Assert.That(Visible(missing, available), Is.EqualTo(new[] { available }));
     }
 
     [Test]
@@ -49,10 +54,10 @@ public class OfferFilteringTests
         _market.Assort.BarterScheme[locked.Root] = [[new()], [new() { SptQuestLocked = false }, new() { SptQuestLocked = true }]];
         _market.Assort.BarterScheme[unlocked.Root] = [[new(), new() { SptQuestLocked = false }]];
 
-        Assert.That(_market.Search(_market.Session, unlocked, locked), Is.EqualTo(new[] { unlocked }));
+        Assert.That(Visible(unlocked, locked), Is.EqualTo(new[] { unlocked }));
 
         _market.Assort.BarterScheme[locked.Root][1][1].SptQuestLocked = false;
-        Assert.That(_market.Search(_market.Session, locked), Is.EqualTo(new[] { locked }));
+        Assert.That(Visible(locked), Is.EqualTo(new[] { locked }));
     }
 
     [Test]
@@ -61,9 +66,9 @@ public class OfferFilteringTests
         var bundle = _market.Offer();
         var child = _market.AddQuestLockedChild(bundle);
 
-        Assert.That(_market.Search(_market.Session, bundle), Is.Empty);
+        Assert.That(Visible(bundle), Is.Empty);
         _market.Assort.BarterScheme.Remove(child.Id);
-        Assert.That(_market.Search(_market.Session, bundle), Is.EqualTo(new[] { bundle }));
+        Assert.That(Visible(bundle), Is.EqualTo(new[] { bundle }));
     }
 
     [Test]
@@ -75,10 +80,10 @@ public class OfferFilteringTests
         other.Assort.Items.Add(offer.Items![0]);
         other.Assort.BarterScheme[offer.Root] = [[new() { SptQuestLocked = true }]];
 
-        Assert.That(_market.Search(_market.Session, offer), Is.EqualTo(new[] { offer }));
+        Assert.That(Visible(offer), Is.EqualTo(new[] { offer }));
         _market.Assort.Items.Clear();
         other.Assort.BarterScheme.Clear();
-        Assert.That(_market.Search(_market.Session, offer), Is.Empty);
+        Assert.That(Visible(offer), Is.Empty);
     }
 
     [Test]
@@ -91,18 +96,18 @@ public class OfferFilteringTests
         _market.Assorts.Add(second.Trader, second.Assort);
         _market.Profile.TradersInfo!.Add(second.Trader, second.TraderInfo);
 
-        Assert.That(_market.Search(_market.Session, locked, available), Is.EqualTo(new[] { available }));
+        Assert.That(Visible(locked, available), Is.EqualTo(new[] { available }));
     }
 
     [TestCase(OfferCreator.Player)]
     [TestCase(OfferCreator.FakePlayer)]
-    public void SearchHidesTheMarkedPlayerOfferAndKeepsTheUnlockedTraderListing(OfferCreator creator)
+    public void OnlyTheMarkedPlayerOfferIsHidden(OfferCreator creator)
     {
         var trader = _market.Offer();
         var player = _market.Offer(creator);
         player.Locked = true;
 
-        Assert.That(_market.Search(_market.Session, trader, player), Is.EqualTo(new[] { trader }));
+        Assert.That(Visible(trader, player), Is.EqualTo(new[] { trader }));
         Assert.That(player.Locked, Is.True);
     }
 
@@ -113,7 +118,7 @@ public class OfferFilteringTests
         var player = _market.Offer(OfferCreator.Player);
         trader.CreatedBy = player.CreatedBy = null;
 
-        Assert.That(_market.Search(_market.Session, trader, player), Is.EqualTo(new[] { player }));
+        Assert.That(Visible(trader, player), Is.EqualTo(new[] { player }));
     }
 
     [Test]
@@ -125,7 +130,7 @@ public class OfferFilteringTests
         var atLimit = _market.Offer();
         atLimit.BuyRestrictionCurrent = atLimit.BuyRestrictionMax = 3;
 
-        Assert.That(_market.Search(_market.Session, soldOut, atLimit), Is.EqualTo(new[] { soldOut, atLimit }));
+        Assert.That(Visible(soldOut, atLimit), Is.EqualTo(new[] { soldOut, atLimit }));
         Assert.That(soldOut.Items[0].Upd!.StackObjectsCount, Is.Zero);
         Assert.That(atLimit.BuyRestrictionCurrent, Is.EqualTo(3));
     }
