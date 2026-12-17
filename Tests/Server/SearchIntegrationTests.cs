@@ -45,8 +45,11 @@ public class SearchIntegrationTests
     private FleaMarket _market = null!;
     private GlobalTable _globals = null!;
     private RagfairLevelService _levels = null!;
-    private readonly MongoId _tieredTemplate = new();
-    private const int TierLevel = 21;
+    private readonly MongoId _categoryTemplate = new();
+    private readonly MongoId _restrictedTemplate = new();
+    private const int MarketLevel = 15;
+    private const int CategoryLevel = 20;
+    private const int ItemLevel = 40;
 
     [OneTimeSetUp]
     public async Task LoadMod()
@@ -55,16 +58,25 @@ public class SearchIntegrationTests
         var json = new JsonUtil([new SptJsonConverterRegistrator()]);
         var database = Path.Combine(Environment.GetEnvironmentVariable("HIDELOCKEDFLEA_TEST_SPT_PATH")!, "SPT_Runtime", "SPT_Data", "database");
         _globals = json.Deserialize<GlobalTable>(File.ReadAllText(Path.Combine(database, "globals.json")))!;
+        _globals.Configuration.RagFair.MinUserLevel = MarketLevel;
         _globals.Configuration.RagFair.RagfairMinUserLevelByCategory = false;
         var category = new MongoId();
         var templates = new TemplateTable
         {
             Handbook = new()
             {
-                Categories = [new() { Id = category, RagfairLevelToTrade = TierLevel }],
-                Items = [new() { Id = _tieredTemplate, ParentId = category }]
+                Categories = [new() { Id = category, RagfairLevelToTrade = CategoryLevel }],
+                Items =
+                [
+                    new() { Id = _categoryTemplate, ParentId = category },
+                    new() { Id = _restrictedTemplate, ParentId = category }
+                ]
             },
-            Items = new() { [_tieredTemplate] = new() { Id = _tieredTemplate, Properties = new() } },
+            Items = new()
+            {
+                [_categoryTemplate] = new() { Id = _categoryTemplate, Properties = new() },
+                [_restrictedTemplate] = new() { Id = _restrictedTemplate, Properties = new() { RagfairLevelToTrade = ItemLevel } }
+            },
             Character = [], CustomisationStorage = [], MainQuestNotes = [], MainQuests = null!, Prestige = null!, Quests = [],
             QuestChains = null!, VariableGroups = [], QuestVariables = [], SubtitleTracks = [], Tapes = [], Endings = null!,
             LeagueRanks = [], RepeatableQuests = null!, Customization = [], Dialogue = null!, Profiles = [], Prices = [],
@@ -149,21 +161,21 @@ public class SearchIntegrationTests
             // An ordinary search can return one template while SPT counts the entire market.
             List<RagfairOffer> results = [locked, buyable, player];
             GetOffersForSearchTypePatch.Postfix(_market.Assorts, _market.Profile);
-            var counts = _categories.GetCategoriesFromOffers(globalPool, request, true);
+            var counts = _categories.GetCategoriesFromOffers(globalPool, request);
             Assert.That(counts, Has.Count.EqualTo(1));
             Assert.That(counts[_market.Template], Is.EqualTo(2));
             AddIndexValueToOffersPatch.Postfix(results);
             Assert.That(results, Is.EqualTo(new[] { buyable, player }));
 
             request.OfferOwnerType = OfferOwnerType.TraderOwnerType;
-            Assert.That(_categories.GetCategoriesFromOffers(globalPool, request, true)[_market.Template], Is.EqualTo(1));
+            Assert.That(_categories.GetCategoriesFromOffers(globalPool, request)[_market.Template], Is.EqualTo(1));
         }
         finally
         {
             GetOffersPatch.Finalizer(previous);
         }
 
-        var outsideSearch = _categories.GetCategoriesFromOffers(globalPool, new(), true);
+        var outsideSearch = _categories.GetCategoriesFromOffers(globalPool, new());
         Assert.That(outsideSearch[_market.Template], Is.EqualTo(3));
         Assert.That(outsideSearch[lockedOnly.Items![0].Template], Is.EqualTo(1));
     }
@@ -180,13 +192,13 @@ public class SearchIntegrationTests
             GetOffersForSearchTypePatch.Postfix(_market.Assorts, _market.Profile);
             var otherCounts = Task.Factory.StartNew(() =>
             {
-                var before = _categories.GetCategoriesFromOffers([offer], new(), true);
+                var before = _categories.GetCategoriesFromOffers([offer], new());
                 var results = _market.Search(other, offer);
                 return (before.Count, results.Count);
             }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).GetAwaiter().GetResult();
 
             Assert.That(otherCounts, Is.EqualTo((1, 1)));
-            Assert.That(_categories.GetCategoriesFromOffers([offer], new(), true), Is.Empty);
+            Assert.That(_categories.GetCategoriesFromOffers([offer], new()), Is.Empty);
             List<RagfairOffer> ownResults = [offer];
             AddIndexValueToOffersPatch.Postfix(ownResults);
             Assert.That(ownResults, Is.Empty);
@@ -207,7 +219,7 @@ public class SearchIntegrationTests
         {
             GetOffersForSearchTypePatch.Postfix(_market.Assorts, _market.Profile);
             Assert.That(_market.Search(new MongoId(), locked), Is.EqualTo(new[] { locked }));
-            Assert.That(_categories.GetCategoriesFromOffers([locked], new(), true), Is.Empty);
+            Assert.That(_categories.GetCategoriesFromOffers([locked], new()), Is.Empty);
         }
         finally
         {
@@ -215,15 +227,32 @@ public class SearchIntegrationTests
         }
     }
 
-    [TestCase(true, true, TierLevel - 1, false)]
-    [TestCase(true, true, TierLevel, true)]
-    [TestCase(true, false, TierLevel - 1, true)]
-    [TestCase(false, true, TierLevel - 1, true)]
-    public async Task TierVisibilityAgreesAcrossSearchCategoriesAndIdLookup(bool tiersEnabled, bool hideLocked, int level, bool visible)
+    [TestCase(MarketLevel - 1, false)]
+    [TestCase(MarketLevel, true)]
+    public Task MarketMinimumAppliesWithTiersDisabled(int level, bool visible) =>
+        AssertTierVisibility(_categoryTemplate, false, true, level, visible);
+
+    [TestCase(true, true, CategoryLevel - 1, false)]
+    [TestCase(true, true, CategoryLevel, true)]
+    [TestCase(true, false, CategoryLevel - 1, true)]
+    [TestCase(false, true, CategoryLevel - 1, true)]
+    public Task CategoryLevelControlsOfferVisibility(bool tiersEnabled, bool hideLocked, int level, bool visible) =>
+        AssertTierVisibility(_categoryTemplate, tiersEnabled, hideLocked, level, visible);
+
+    [TestCase(true, true, CategoryLevel, false)]
+    [TestCase(true, true, ItemLevel - 1, false)]
+    [TestCase(true, true, ItemLevel, true)]
+    [TestCase(true, false, ItemLevel - 1, true)]
+    [TestCase(false, true, ItemLevel - 1, true)]
+    public Task StricterItemLevelControlsOfferVisibility(bool tiersEnabled, bool hideLocked, int level, bool visible) =>
+        AssertTierVisibility(_restrictedTemplate, tiersEnabled, hideLocked, level, visible);
+
+    private async Task AssertTierVisibility(MongoId template, bool tiersEnabled, bool hideLocked, int level, bool visible)
     {
-        var tiered = _market.Offer(OfferCreator.FakePlayer, template: _tieredTemplate);
+        var tiered = _market.Offer(OfferCreator.FakePlayer, template: template);
         tiered.InternalId = 71;
-        var other = _market.Offer(OfferCreator.Player);
+        RegisterTrader();
+        var other = _market.Offer();
         var requiredItem = new MongoId();
         var controller = CreateController(requiredItem, tiered, other);
         _market.Profile.Info!.Level = level;
@@ -235,14 +264,14 @@ public class SearchIntegrationTests
             var search = controller.GetOffers(_market.Session, request);
             Assert.That(search.Offers!.Any(o => o.Id == tiered.Id), Is.EqualTo(visible));
             Assert.That(search.OffersCount, Is.EqualTo(visible ? 2 : 1));
-            Assert.That(search.Categories!.ContainsKey(_tieredTemplate), Is.EqualTo(visible));
+            Assert.That(search.Categories!.ContainsKey(template), Is.EqualTo(visible));
             Assert.That(search.Categories[_market.Template], Is.EqualTo(1));
-            if (tiersEnabled && !hideLocked)
-                Assert.That(search.Offers!.Single(o => o.Id == tiered.Id).Locked, Is.True);
+            if (!hideLocked)
+                Assert.That(search.Offers!.Single(o => o.Id == tiered.Id).Locked, Is.EqualTo(tiered.Locked));
 
             // An ordinary search counts the raw market, including listings absent from this page.
             var global = controller.GetOffers(_market.Session, new() { BuildCount = 0, BuildItems = [], Limit = 15, UpdateOfferCount = true });
-            Assert.That(global.Categories!.ContainsKey(_tieredTemplate), Is.EqualTo(visible));
+            Assert.That(global.Categories!.ContainsKey(template), Is.EqualTo(visible));
             Assert.That(global.Categories[_market.Template], Is.EqualTo(1));
             Assert.That(controller.GetOfferByInternalId(_market.Session, new() { Id = tiered.InternalId })?.Id,
                 Is.EqualTo(visible ? tiered.Id : (MongoId?)null));
@@ -414,7 +443,7 @@ public class SearchIntegrationTests
         Assert.That(filtered.Offers, Is.EqualTo(new[] { secondPlayer }));
         Assert.That(filtered.Categories, Has.Count.EqualTo(1));
         Assert.That(filtered.Categories![_market.Template], Is.EqualTo(2));
-        Assert.That(_categories.GetCategoriesFromOffers([locked], new(), true), Has.Count.EqualTo(1));
+        Assert.That(_categories.GetCategoriesFromOffers([locked], new()), Has.Count.EqualTo(1));
     }
 
     [Test]
@@ -439,7 +468,7 @@ public class SearchIntegrationTests
             fault.UnpatchSelf();
         }
 
-        Assert.That(_categories.GetCategoriesFromOffers([locked], new(), true), Has.Count.EqualTo(1));
+        Assert.That(_categories.GetCategoriesFromOffers([locked], new()), Has.Count.EqualTo(1));
         List<RagfairOffer> results = [locked];
         GetOffersForSearchTypePatch.Postfix(_market.Assorts, _market.Profile);
         AddIndexValueToOffersPatch.Postfix(results);
@@ -462,7 +491,6 @@ public class SearchIntegrationTests
             CustomMoneyTpls = [], DeprioritisedMoneyContainers = [], SkillGainMultipliers = [], RandomLootContainers = [],
             SealedAirdropContainer = null!,
         });
-        _market.Profile.Info = new() { Level = 20 };
         _saves.AddProfile(new()
         {
             ProfileInfo = new() { ProfileId = _market.Session }, CharacterData = new() { PmcData = _market.Profile },
@@ -481,7 +509,7 @@ public class SearchIntegrationTests
         var requiredItems = new RagfairRequiredItemsService(offerService, payment);
         var offerHelper = SptService<RagfairOfferHelper>(_globals, _fleaConfig, offerService, requiredItems, _levels, new SptCloner(), new TimeUtil());
         var fleaHelper = SptService<RagfairHelper>(_traders, _fleaConfig, _assorts);
-        return SptService<RagfairController>(_globals, _profiles, fleaHelper, new RagfairSortHelper(null!), offerHelper, offerService,
+        return SptService<RagfairController>(_globals, _profiles, fleaHelper, new RagfairSortHelper(null!), offerHelper, offerService, _levels,
             _categories, SptService<TraderHelper>(_traders));
     }
 

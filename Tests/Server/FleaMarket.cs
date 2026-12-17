@@ -24,7 +24,7 @@ internal sealed class FleaMarket
     {
         Session = session ?? new MongoId();
         Assorts = new() { [Trader] = Assort };
-        Profile = new() { TradersInfo = new() { [Trader] = TraderInfo } };
+        Profile = new() { Info = new() { Level = 20 }, TradersInfo = new() { [Trader] = TraderInfo } };
         var json = new JsonUtil([new SptJsonConverterRegistrator()]);
         Router = new(json, new HttpResponseUtil(json, null!));
     }

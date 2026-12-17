@@ -1,6 +1,6 @@
 # Harmony patch inventory
 
-Hide Locked Flea patches **11 runtime targets** on SPT 5.0 BE `c8ab681` and EFT `1.3.5.1.48982`. Six run on the IL2CPP client and five on the SPT server. A prefix and finalizer on the same method count as one target. [Client registration](../Client/Plugin.cs) · [Server registration](../Server/Mod.cs)
+Hide Locked Flea patches **11 runtime targets** on SPT 5.0 BE `64eb88e` and EFT `1.3.5.1.48982`. Six run on the IL2CPP client and five on the SPT server. A prefix and finalizer on the same method count as one target. [Client registration](../Client/Plugin.cs) · [Server registration](../Server/Mod.cs)
 
 ## Client filter window and preferences
 
@@ -26,14 +26,16 @@ The native search builds its request before awaiting the response. In the dispos
 
 ## Server search results, counts, and numeric lookup
 
-The filter checks each trader’s availability, loyalty requirement, and quest locks against the requesting PMC’s assort. Exhausted stock and purchase limits do not hide an otherwise unlocked offer. For player offers, SPT flags tier-locked copies in search results. Category counts and numeric lookups can read the shared originals, so the filter also checks those offers with SPT’s `RagfairLevelService` at the requesting PMC’s level. [Server patches](../Server/RagfairPatches.cs) · [Offer filtering tests](../Tests/Server/OfferFilteringTests.cs)
+The filter checks each trader’s availability, loyalty requirement, and quest locks against the requesting PMC’s assort. Exhausted stock and purchase limits do not hide an otherwise unlocked offer. [Offer filtering tests](../Tests/Server/OfferFilteringTests.cs)
+
+On BE `64eb88e`, SPT can return a level-restricted player offer with no `Locked` flag. Search results, category counts and numeric lookups all honor an explicit lock and otherwise call `RagfairLevelService.IsLocked` with the offer’s items and the requesting PMC’s level. The service checks the flea minimum even with tiers disabled. With tiers enabled it also checks item and handbook category requirements. [Server patches](../Server/RagfairPatches.cs) · [SPT level checks](https://github.com/SP-Tushonka/server-csharp/blob/64eb88e/Libraries/SPTushonka.Server.Core/Services/Ragfair/RagfairLevelService.cs)
 
 | Patch | Target | Hook | Feature |
 | --- | --- | --- | --- |
 | `GetOffersPatch` | `RagfairController.GetOffers` | Prefix + finalizer | Opens the request’s filter scope and restores any outer search on return or exception. |
 | `GetOffersForSearchTypePatch` | `RagfairController.GetOffersForSearchType` | Postfix | Builds a per-trader index from SPT’s displayable assorts and the requesting PMC when filtering is enabled. |
-| `AddIndexValueToOffersPatch` | `RagfairController.AddIndexValueToOffers` | Postfix | Removes locked trader offers and tier-locked player offers after SPT assigns numeric IDs and before sorting, counting, and paging. A visible row keeps its lookup ID. |
+| `AddIndexValueToOffersPatch` | `RagfairController.AddIndexValueToOffers` | Postfix | Removes locked trader and player offers after SPT assigns numeric IDs and before sorting, counting, and paging. A visible row keeps its lookup ID. |
 | `GetCategoriesFromOffersPatch` | `RagfairCategoriesService.GetCategoriesFromOffers` | Prefix | Applies the same lock checks to the offer pool used for category counts, including categories outside the current page. |
-| `GetOfferByInternalIdPatch` | `RagfairController.GetOfferByInternalId` | Postfix | Checks trader unlocks or the player offer’s flea tier. A hidden offer returns the stock missing-offer response. |
+| `GetOfferByInternalIdPatch` | `RagfairController.GetOfferByInternalId` | Postfix | Checks trader unlocks or the player offer’s level requirements. A hidden offer returns the stock missing-offer response. |
 
 The server integration tests load the mod through SPT’s dependency injection, install its patches, and exercise the installed controller and numeric lookup route. [Server integration tests](../Tests/Server/SearchIntegrationTests.cs)

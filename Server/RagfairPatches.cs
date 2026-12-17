@@ -26,12 +26,12 @@ internal struct CurrentSearch
     public OfferLocks? OfferLocks;
 }
 
-internal sealed class OfferLocks(Dictionary<MongoId, TraderAssort> traderAssorts, PmcData? pmcProfile)
+internal sealed class OfferLocks(Dictionary<MongoId, TraderAssort> traderAssorts, PmcData? pmcProfile, RagfairLevelService levels)
 {
     private readonly Dictionary<MongoId, HashSet<MongoId>> _assortIds =
         traderAssorts.ToDictionary(pair => pair.Key, pair => pair.Value.Items.Select(item => item.Id).ToHashSet());
 
-    public bool IsLocked(RagfairOffer offer, RagfairLevelService? levels = null)
+    public bool IsLocked(RagfairOffer offer)
     {
         if (!offer.IsTraderOffer())
             return PlayerOfferLocked(offer, pmcProfile, levels);
@@ -40,7 +40,7 @@ internal sealed class OfferLocks(Dictionary<MongoId, TraderAssort> traderAssorts
             || TraderUnavailable(offer, pmcProfile) || HasQuestLockedItem(offer, traderAssorts[seller]);
     }
 
-    // SPT marks search-result copies. Category counts and ID lookups can see the original offer.
+    // On BE 64eb88e even search results can lack a lock flag for level-restricted offers.
     internal static bool PlayerOfferLocked(RagfairOffer offer, PmcData? profile, RagfairLevelService? levels) =>
         offer.Locked == true || (levels != null && offer.Items is { } items && levels.IsLocked(items, profile?.Info?.Level ?? 0, out _));
 
@@ -121,6 +121,10 @@ public class GetOffersPatch : AbstractPatch
 [Injectable]
 public class GetOffersForSearchTypePatch : AbstractPatch
 {
+    private static RagfairLevelService _levels = null!;
+
+    public GetOffersForSearchTypePatch(RagfairLevelService levels) => _levels = levels;
+
     // The method is protected, have to refer to it by string name.
     protected override MethodBase GetTargetMethod() =>
         AccessTools.Method(typeof(RagfairController), "GetOffersForSearchType");
@@ -129,7 +133,7 @@ public class GetOffersForSearchTypePatch : AbstractPatch
     public static void Postfix(Dictionary<MongoId, TraderAssort> traderAssorts, PmcData pmcProfile)
     {
         if (CurrentSearch.Active.HideLocked)
-            CurrentSearch.Active.OfferLocks = new OfferLocks(traderAssorts, pmcProfile);
+            CurrentSearch.Active.OfferLocks = new OfferLocks(traderAssorts, pmcProfile, _levels);
     }
 }
 
@@ -144,17 +148,13 @@ public class AddIndexValueToOffersPatch : AbstractPatch
     {
         // GetOffers passes its results list here. Keep SPT's numeric IDs, then filter before sorting and paging.
         if (CurrentSearch.Active.OfferLocks is { } locks && offers is List<RagfairOffer> results)
-            results.RemoveAll(offer => locks.IsLocked(offer));
+            results.RemoveAll(locks.IsLocked);
     }
 }
 
 [Injectable]
 public class GetCategoriesFromOffersPatch : AbstractPatch
 {
-    private static RagfairLevelService _levels = null!;
-
-    public GetCategoriesFromOffersPatch(RagfairLevelService levels) => _levels = levels;
-
     protected override MethodBase GetTargetMethod() =>
         AccessTools.Method(typeof(RagfairCategoriesService), nameof(RagfairCategoriesService.GetCategoriesFromOffers));
 
@@ -162,6 +162,6 @@ public class GetCategoriesFromOffersPatch : AbstractPatch
     public static void Prefix(ref IEnumerable<RagfairOffer> offers)
     {
         if (CurrentSearch.Active.OfferLocks is { } locks)
-            offers = offers.Where(offer => !locks.IsLocked(offer, _levels));
+            offers = offers.Where(offer => !locks.IsLocked(offer));
     }
 }

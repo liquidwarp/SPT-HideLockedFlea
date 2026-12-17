@@ -8,7 +8,7 @@ The flea market lists trader offers locked behind loyalty levels, quests, or tra
 
 This mod removes them from search results as returned by the server, so you only see what you can buy.
 
-When tiered flea is enabled, the filter also hides player offers that SPT’s item or category rules lock for your PMC. Offers with a level requirement appear once you reach that level. Trader offers still use their own unlock rules.
+The filter hides player offers until your PMC reaches the flea market’s minimum level. If tiered flea is enabled, you also need to meet the category and item requirements. For example, a level 40 item in a level 20 category appears at level 40. Trader offers still use their own unlock rules.
 
 Offers with exhausted stock or a reached purchase limit remain visible if you meet their unlock requirements.
 
