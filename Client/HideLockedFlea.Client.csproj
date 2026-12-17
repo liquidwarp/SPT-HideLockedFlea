@@ -9,6 +9,7 @@
     </PropertyGroup>
 
     <ItemGroup>
+        <PackageReference Include="SPTushonka.Analyzers.IL2CPP" Version="1.3.5.1-48982.7" PrivateAssets="all" />
         <InternalsVisibleTo Include="$(Authors)-HideLockedFlea.Tests" />
         <Reference Include="$(InteropPath)\Assembly-CSharp.dll" Private="false" />
         <Reference Include="$(InteropPath)\Il2Cppmscorlib.dll" Private="false" />
