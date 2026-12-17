@@ -32,10 +32,12 @@ On BE `64eb88e`, SPT can return a level-restricted player offer with no `Locked`
 
 | Patch | Target | Hook | Feature |
 | --- | --- | --- | --- |
-| `GetOffersPatch` | `RagfairController.GetOffers` | Prefix + finalizer | Opens the request’s filter scope and restores any outer search on return or exception. |
+| `GetOffersPatch` | `RagfairController.GetOffers` | Prefix + postfix + finalizer | Opens the request’s filter scope, records the returned page’s offer numbers for this session, and restores any outer search on return or exception. |
 | `GetOffersForSearchTypePatch` | `RagfairController.GetOffersForSearchType` | Postfix | Builds a per-trader index from SPT’s displayable assorts and the requesting PMC when filtering is enabled. |
 | `AddIndexValueToOffersPatch` | `RagfairController.AddIndexValueToOffers` | Postfix | Removes locked trader and player offers after SPT assigns numeric IDs and before sorting, counting, and paging. A visible row keeps its lookup ID. |
-| `GetCategoriesFromOffersPatch` | `RagfairCategoriesService.GetCategoriesFromOffers` | Prefix | Applies the same lock checks to the offer pool used for category counts, including categories outside the current page. |
-| `GetOfferByInternalIdPatch` | `RagfairController.GetOfferByInternalId` | Postfix | Checks trader unlocks or the player offer’s level requirements. A hidden offer returns the stock missing-offer response. |
+| `GetCategoriesFromOffersPatch` | `RagfairCategoriesService.GetCategoriesFromOffers` | Prefix | Skips sellers excluded by the request before evaluating locks across the category pool. |
+| `GetOfferByInternalIdPatch` | `RagfairController.GetOfferByInternalId` | Postfix | Resolves a displayed number against the live market and rechecks trader unlocks or the player offer’s level requirements. A missing or newly locked offer returns the stock missing-offer response. |
+
+SPT reuses numbers across searches. An excluded trader can keep a number that a players-only search assigns to a different offer. Each session keeps a map from numbers to stable offer IDs for its last returned page. Empty and unfiltered searches clear it. With filtering on, a mapped number resolves by stable ID even if another player has since renumbered the market. The response preserves the displayed number without changing the shared offer. Unmapped numbers use SPT’s match with the same lock checks. With filtering off, numeric lookup uses SPT’s original result.
 
 The server integration tests load the mod through SPT’s dependency injection, install its patches, and exercise the installed controller and numeric lookup route. [Server integration tests](../Tests/Server/SearchIntegrationTests.cs)

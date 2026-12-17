@@ -2,7 +2,6 @@
 
     <PropertyGroup>
         <TargetFramework>net10.0</TargetFramework>
-        <Nullable>enable</Nullable>
         <ModDir>SPT_Runtime\user\mods\$(Authors)-$(ModName)</ModDir>
         <InstallMod Condition="'$(InstallServerMod)' == 'True'">True</InstallMod>
     </PropertyGroup>

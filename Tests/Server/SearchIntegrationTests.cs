@@ -35,6 +35,7 @@ public class SearchIntegrationTests
     private AbstractPatch[] _patches = [];
     private readonly RagfairCategoriesService _categories = new(null!);
     private readonly SaveServer _saves = SptService<SaveServer>();
+    private readonly RagfairOfferHolder _holder = SptService<RagfairOfferHolder>();
     private readonly TradersTable _traders = [];
     private readonly RagfairConfig _fleaConfig = new()
     {
@@ -84,6 +85,7 @@ public class SearchIntegrationTests
         };
         _levels = new(templates, _globals, SptService<ItemHelper>(templates));
         services.AddSingleton(_levels);
+        services.AddSingleton(SptService<RagfairOfferService>(_holder));
         services.AddSingleton(json);
         services.AddSingleton(new HttpResponseUtil(json, null!));
         _profiles = SptService<ProfileHelper>(_saves);
@@ -119,6 +121,9 @@ public class SearchIntegrationTests
     [SetUp]
     public void NewMarket()
     {
+        // Release slots in reverse order so SPT's next enumeration starts with the first fixture offer.
+        foreach (var offer in _holder.GetOffers().AsEnumerable().Reverse())
+            _holder.RemoveOffer(offer.Id);
         _market = new();
         _traders.Clear();
         _fleaConfig.Traders.Clear();
@@ -179,6 +184,35 @@ public class SearchIntegrationTests
         Assert.That(outsideSearch[_market.Template], Is.EqualTo(3));
         Assert.That(outsideSearch[lockedOnly.Items![0].Template], Is.EqualTo(1));
     }
+
+    [Test]
+    public async Task CategoryCountsSkipLevelChecksForExcludedPlayers()
+    {
+        var player = _market.Offer(OfferCreator.FakePlayer, template: _restrictedTemplate);
+        var trader = _market.Offer();
+        await _market.SetFilter(_market.Session, true);
+        var probe = new Harmony("net.liquidwarp.hidelockedflea.tests.categories");
+        GetOffersPatch.Prefix(_market.Session, out var previous);
+        try
+        {
+            GetOffersForSearchTypePatch.Postfix(_market.Assorts, _market.Profile);
+            probe.Patch(AccessTools.Method(typeof(RagfairLevelService), nameof(RagfairLevelService.IsLocked)),
+                prefix: new HarmonyMethod(typeof(SearchIntegrationTests), nameof(InterruptLevelCheck)));
+            var request = new SearchRequestData { OfferOwnerType = OfferOwnerType.TraderOwnerType };
+            var counts = _categories.GetCategoriesFromOffers([player, trader], request);
+            Assert.That(counts, Has.Count.EqualTo(1));
+            Assert.That(counts[_market.Template], Is.EqualTo(1));
+            request.OfferOwnerType = OfferOwnerType.PlayerOwnerType;
+            Assert.Throws<OperationCanceledException>(() => _categories.GetCategoriesFromOffers([player, trader], request));
+        }
+        finally
+        {
+            probe.UnpatchSelf();
+            GetOffersPatch.Finalizer(previous);
+        }
+    }
+
+    private static void InterruptLevelCheck() => throw new OperationCanceledException("Unexpected level check");
 
     [Test]
     public async Task OverlappingProfilesOnDifferentThreadsHaveIndependentOfferAndCategoryFilters()
@@ -372,6 +406,71 @@ public class SearchIntegrationTests
     }
 
     [Test]
+    public async Task AReusedNumberFindsTheVisiblePlayerAndRechecksAvailability()
+    {
+        RegisterTrader();
+        var locked = _market.Offer(loyalty: 4);
+        var player = _market.Offer(OfferCreator.Player);
+        var requiredItem = new MongoId();
+        var controller = CreateController(requiredItem, locked, player);
+        var request = new SearchRequestData { NeededSearchId = requiredItem, BuildCount = 0, Limit = 15 };
+        await _market.SetFilter(_market.Session, true);
+        var first = controller.GetOffers(_market.Session, request).Offers!.Single();
+        Assert.That(first.InternalId, Is.EqualTo(2));
+
+        request.OfferOwnerType = OfferOwnerType.PlayerOwnerType;
+        var visible = controller.GetOffers(_market.Session, request).Offers!.Single();
+        var lookup = new GetRagfairOfferByIdRequest { Id = visible.InternalId };
+        Assert.That(lookup.Id, Is.EqualTo(locked.InternalId));
+        Assert.That(controller.GetOfferByInternalId(_market.Session, lookup)?.Id, Is.EqualTo(player.Id));
+        await _market.SetFilter(_market.Session, false);
+        Assert.That(controller.GetOfferByInternalId(_market.Session, lookup)?.Id, Is.EqualTo(locked.Id));
+
+        await _market.SetFilter(_market.Session, true);
+        _market.TraderInfo.LoyaltyLevel = 4;
+        _market.Profile.Info!.Level = MarketLevel - 1;
+        Assert.That(controller.GetOfferByInternalId(_market.Session, lookup), Is.Null);
+        _market.Profile.Info.Level = MarketLevel;
+        Assert.That(controller.GetOfferByInternalId(_market.Session, lookup)?.Id, Is.EqualTo(player.Id));
+        _holder.RemoveOffer(player.Id);
+        Assert.That(controller.GetOfferByInternalId(_market.Session, lookup), Is.Null);
+    }
+
+    [Test]
+    public async Task AnotherSessionRenumberingTheMarketDoesNotChangeTheLastVisiblePage()
+    {
+        RegisterTrader();
+        var trader = _market.Offer();
+        var player = _market.Offer(OfferCreator.Player);
+        var requiredItem = new MongoId();
+        var controller = CreateController(requiredItem, trader, player);
+        var other = new FleaMarket();
+        other.Profile.TradersInfo = _market.Profile.TradersInfo;
+        AddProfile(other);
+        await _market.SetFilter(_market.Session, true);
+        await other.SetFilter(other.Session, true);
+        var request = new SearchRequestData
+        {
+            NeededSearchId = requiredItem, BuildCount = 0, Limit = 15, OfferOwnerType = OfferOwnerType.PlayerOwnerType
+        };
+        var number = controller.GetOffers(_market.Session, request).Offers!.Single().InternalId;
+        request.OfferOwnerType = null;
+        var otherPage = controller.GetOffers(other.Session, request).Offers!;
+        Assert.That(otherPage.Single(o => o.Id == trader.Id).InternalId, Is.EqualTo(number));
+        var lookup = new GetRagfairOfferByIdRequest { Id = number };
+        var found = controller.GetOfferByInternalId(_market.Session, lookup);
+        Assert.That(found?.Id, Is.EqualTo(player.Id));
+        Assert.That(found?.InternalId, Is.EqualTo(number));
+        Assert.That(player.InternalId, Is.Not.EqualTo(number));
+        Assert.That(controller.GetOfferByInternalId(other.Session, lookup)?.Id, Is.EqualTo(trader.Id));
+
+        await _market.SetFilter(_market.Session, false);
+        controller.GetOffers(_market.Session, request);
+        await _market.SetFilter(_market.Session, true);
+        Assert.That(controller.GetOfferByInternalId(_market.Session, lookup)?.Id, Is.EqualTo(trader.Id));
+    }
+
+    [Test]
     public async Task StockFleaRouteTreatsAHiddenIdLikeAMissingIdAndReturnsItWhenUnlocked()
     {
         RegisterTrader();
@@ -483,6 +582,15 @@ public class SearchIntegrationTests
         _fleaConfig.Traders[_market.Trader] = true;
     }
 
+    private void AddProfile(FleaMarket market)
+    {
+        _saves.AddProfile(new()
+        {
+            ProfileInfo = new() { ProfileId = market.Session }, CharacterData = new() { PmcData = market.Profile },
+            SptData = new(), TraderPurchases = [],
+        });
+    }
+
     private RagfairController CreateController(MongoId requiredItem, params RagfairOffer[] offers)
     {
         // Build an isolated market from an in-memory profile, offer index and flea settings.
@@ -491,21 +599,15 @@ public class SearchIntegrationTests
             CustomMoneyTpls = [], DeprioritisedMoneyContainers = [], SkillGainMultipliers = [], RandomLootContainers = [],
             SealedAirdropContainer = null!,
         });
-        _saves.AddProfile(new()
-        {
-            ProfileInfo = new() { ProfileId = _market.Session }, CharacterData = new() { PmcData = _market.Profile },
-            SptData = new(), TraderPurchases = [],
-        });
-
-        var holder = SptService<RagfairOfferHolder>();
+        AddProfile(_market);
         for (var index = 0; index < offers.Length; index++)
         {
             var offer = offers[index];
             offer.Requirements = [new() { TemplateId = requiredItem, Count = 1 }];
             offer.RequirementsCost = index + 1;
-            holder.AddOffer(offer);
+            _holder.AddOffer(offer);
         }
-        var offerService = SptService<RagfairOfferService>(holder);
+        var offerService = SptService<RagfairOfferService>(_holder);
         var requiredItems = new RagfairRequiredItemsService(offerService, payment);
         var offerHelper = SptService<RagfairOfferHelper>(_globals, _fleaConfig, offerService, requiredItems, _levels, new SptCloner(), new TimeUtil());
         var fleaHelper = SptService<RagfairHelper>(_traders, _fleaConfig, _assorts);

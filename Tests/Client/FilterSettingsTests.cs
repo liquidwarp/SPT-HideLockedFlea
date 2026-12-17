@@ -138,7 +138,8 @@ public class FilterSettingsTests
         string path;
         try
         {
-            path = FleaRequestPatch.FilteredPath("/client/ragfair/find");
+            path = FleaRequestPatch.FilteredPath("/client/ragfair/find")
+                ?? throw new AssertionException("The search request did not receive a filter path.");
         }
         finally
         {

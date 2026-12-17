@@ -69,7 +69,7 @@ public class FleaRequestPatch : ModulePatch
             __result.BackendMethod = path;
     }
 
-    internal static string FilteredPath(string path) => path switch
+    internal static string? FilteredPath(string? path) => path switch
     {
         "/client/ragfair/find" => GetOffersPatch.HideLocked ? "/client/ragfair/find?hideLockedFlea=1" : "/client/ragfair/find?hideLockedFlea=0",
         // EFT switches to All Offers before looking up a numeric ID.

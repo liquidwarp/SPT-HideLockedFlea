@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -31,10 +32,15 @@ internal sealed class OfferLocks(Dictionary<MongoId, TraderAssort> traderAssorts
     private readonly Dictionary<MongoId, HashSet<MongoId>> _assortIds =
         traderAssorts.ToDictionary(pair => pair.Key, pair => pair.Value.Items.Select(item => item.Id).ToHashSet());
 
-    public bool IsLocked(RagfairOffer offer)
+    public bool IsLocked(RagfairOffer offer) => IsExcluded(offer, null);
+
+    public bool IsExcluded(RagfairOffer offer, OfferOwnerType? owner)
     {
         if (!offer.IsTraderOffer())
-            return PlayerOfferLocked(offer, pmcProfile, levels);
+            return owner == OfferOwnerType.TraderOwnerType || PlayerOfferLocked(offer, pmcProfile, levels);
+        if (owner == OfferOwnerType.PlayerOwnerType)
+            return true;
+
         var seller = offer.User.Id;
         return !_assortIds.TryGetValue(seller, out var ids) || !ids.Contains(offer.Root)
             || TraderUnavailable(offer, pmcProfile) || HasQuestLockedItem(offer, traderAssorts[seller]);
@@ -71,9 +77,12 @@ internal sealed class OfferLocks(Dictionary<MongoId, TraderAssort> traderAssorts
 public class GetOfferByInternalIdPatch : AbstractPatch
 {
     private static Func<MongoId, RagfairOffer, bool> _isLocked = null!;
+    private static RagfairOfferService _offers = null!;
 
-    public GetOfferByInternalIdPatch(TradersTable traders, RagfairConfig flea, TraderAssortHelper assorts, ProfileHelper profiles, RagfairLevelService levels)
+    public GetOfferByInternalIdPatch(TradersTable traders, RagfairConfig flea, TraderAssortHelper assorts, ProfileHelper profiles,
+        RagfairLevelService levels, RagfairOfferService offers)
     {
+        _offers = offers;
         _isLocked = (sessionId, offer) =>
         {
             var profile = profiles.GetPmcProfile(sessionId);
@@ -94,9 +103,20 @@ public class GetOfferByInternalIdPatch : AbstractPatch
         AccessTools.Method(typeof(RagfairController), nameof(RagfairController.GetOfferByInternalId));
 
     [PatchPostfix]
-    public static void Postfix(MongoId sessionId, ref RagfairOffer? __result)
+    public static void Postfix(MongoId sessionId, GetRagfairOfferByIdRequest request, ref RagfairOffer? __result)
     {
-        if (__result is { } offer && ProfileSettings.HideLocked(sessionId) && _isLocked(sessionId, offer))
+        if (!ProfileSettings.HideLocked(sessionId))
+            return;
+
+        // The first offer with this number may be left over from a different search.
+        if (request.Id is int number && GetOffersPatch.TryGetVisibleId(sessionId, number, out var id))
+        {
+            __result = _offers.GetOfferByOfferId(id);
+            if (__result != null && __result.InternalId != number)
+                __result = __result with { InternalId = number };
+        }
+
+        if (__result is { } offer && _isLocked(sessionId, offer))
             __result = null;
     }
 }
@@ -104,6 +124,14 @@ public class GetOfferByInternalIdPatch : AbstractPatch
 [Injectable]
 public class GetOffersPatch : AbstractPatch
 {
+    private static readonly ConcurrentDictionary<MongoId, Dictionary<int, MongoId>> LastPages = new();
+
+    internal static bool TryGetVisibleId(MongoId sessionId, int number, out MongoId id)
+    {
+        id = default;
+        return LastPages.TryGetValue(sessionId, out var page) && page.TryGetValue(number, out id);
+    }
+
     protected override MethodBase GetTargetMethod() =>
         AccessTools.Method(typeof(RagfairController), nameof(RagfairController.GetOffers));
 
@@ -112,6 +140,23 @@ public class GetOffersPatch : AbstractPatch
     {
         __state = CurrentSearch.Active;
         CurrentSearch.Active = new() { HideLocked = ProfileSettings.HideLocked(sessionID) };
+    }
+
+    [PatchPostfix]
+    internal static void Postfix(MongoId sessionID, GetOffersResult __result)
+    {
+        if (!CurrentSearch.Active.HideLocked || __result?.Offers is not { Count: > 0 } offers)
+        {
+            LastPages.TryRemove(sessionID, out _);
+            return;
+        }
+
+        // Save only the returned page. Another search can renumber the shared market objects.
+        var page = new Dictionary<int, MongoId>(offers.Count);
+        foreach (var offer in offers)
+            if (offer.InternalId is int number)
+                page[number] = offer.Id;
+        LastPages[sessionID] = page;
     }
 
     [PatchFinalizer]
@@ -159,9 +204,9 @@ public class GetCategoriesFromOffersPatch : AbstractPatch
         AccessTools.Method(typeof(RagfairCategoriesService), nameof(RagfairCategoriesService.GetCategoriesFromOffers));
 
     [PatchPrefix]
-    public static void Prefix(ref IEnumerable<RagfairOffer> offers)
+    public static void Prefix(ref IEnumerable<RagfairOffer> offers, SearchRequestData searchRequestData)
     {
         if (CurrentSearch.Active.OfferLocks is { } locks)
-            offers = offers.Where(offer => !locks.IsLocked(offer));
+            offers = offers.Where(offer => !locks.IsExcluded(offer, searchRequestData.OfferOwnerType));
     }
 }
