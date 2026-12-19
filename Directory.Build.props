@@ -10,8 +10,8 @@
         <ModName>HideLockedFlea</ModName>
         <ModGuidPrefix>net.liquidwarp</ModGuidPrefix>
         <Version>2.0.0</Version>
-        <ClientSPTVersion>5.0.0</ClientSPTVersion>
-        <ServerSPTVersion>~5.0.0</ServerSPTVersion>
+        <ServerSPTVersion>~5.0</ServerSPTVersion>
+        <ClientSPTVersion>~5.0</ClientSPTVersion>
         <Product>$(ModName)</Product>
         <RootNamespace>$(Authors).$(MSBuildProjectName)</RootNamespace>
         <AssemblyName>$(Authors)-$(MSBuildProjectName)</AssemblyName>
