@@ -32,8 +32,5 @@
             <HintPath>$(SPTPath)/EscapeFromTarkov_Data/Managed/UnityEngine.UI.dll</HintPath>
         </Reference>
     </ItemGroup>
-    <!-- Use the same model and flea search implementation that the game server loads. -->
-    <Target Name="UseInstalledServerCore" AfterTargets="Build">
-        <Copy SourceFiles="$(SPTPath)/SPT_Runtime/SPTarkov.Server.Core.dll" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
-    </Target>
+    <Import Project="../Server/ServerReferences.props" />
 </Project>

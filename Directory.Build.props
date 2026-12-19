@@ -1,13 +1,16 @@
 <Project>
+    <PropertyGroup>
+        <_SPTLocalProps>$([MSBuild]::GetPathOfFileAbove('SPT.4.1.local.props'))</_SPTLocalProps>
+    </PropertyGroup>
+    <Import Project="$(_SPTLocalProps)" Condition="'$(SPTPath)' == '' and '$(_SPTLocalProps)' != ''" />
 
     <PropertyGroup>
         <Authors>Liquidwarp</Authors>
         <ModName>HideLockedFlea</ModName>
         <ModGuidPrefix>net.liquidwarp</ModGuidPrefix>
         <Version>1.1.0</Version>
-        <ClientSPTVersion>4.1.6</ClientSPTVersion>
-        <ServerSPTVersion>~4.1.6</ServerSPTVersion>
-        <SPTPackageVersion>4.1.6</SPTPackageVersion>
+        <ClientSPTVersion>4.1.7</ClientSPTVersion>
+        <ServerSPTVersion>~4.1.7</ServerSPTVersion>
         <Product>$(ModName)</Product>
         <RootNamespace>$(Authors).$(MSBuildProjectName)</RootNamespace>
         <AssemblyName>$(Authors)-$(MSBuildProjectName)</AssemblyName>
@@ -16,6 +19,7 @@
     </PropertyGroup>
 
     <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+        <PathMap>$(MSBuildThisFileDirectory)=/_/</PathMap>
         <DebugType>None</DebugType>
         <GenerateDependencyFile>false</GenerateDependencyFile>
     </PropertyGroup>
