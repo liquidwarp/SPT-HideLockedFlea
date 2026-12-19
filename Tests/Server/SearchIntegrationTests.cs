@@ -8,6 +8,7 @@ using SPTarkov.Reflection.Patching;
 using SPTarkov.Server.Core.Callbacks;
 using SPTarkov.Server.Core.Controllers;
 using SPTarkov.Server.Core.DI;
+using SPTarkov.Server.Core.Extensions;
 using SPTarkov.Server.Core.Helpers.Commerce;
 using SPTarkov.Server.Core.Helpers.Items;
 using SPTarkov.Server.Core.Helpers.Profile;
@@ -33,7 +34,13 @@ namespace Liquidwarp.HideLockedFlea.Server.Tests;
 public class SearchIntegrationTests
 {
     private AbstractPatch[] _patches = [];
-    private readonly RagfairCategoriesService _categories = new(null!);
+    private readonly PaymentHelper _payment = new(new InventoryConfig
+    {
+        CustomMoneyTpls = [], DeprioritisedMoneyContainers = [], SkillGainMultipliers = [], RandomLootContainers = [],
+        SealedAirdropContainer = null!,
+    });
+    private RagfairCategoriesService _categories = null!;
+    private HandbookHelper _handbook = null!;
     private readonly SaveServer _saves = SptService<SaveServer>();
     private readonly RagfairOfferHolder _holder = SptService<RagfairOfferHolder>();
     private readonly TradersTable _traders = [];
@@ -83,6 +90,12 @@ public class SearchIntegrationTests
             LeagueRanks = [], RepeatableQuests = null!, Customization = [], Dialogue = null!, Profiles = [], Prices = [],
             DefaultEquipmentPresets = [], Achievements = [], CustomAchievements = [], LocationServices = null!,
         };
+        _categories = new(_payment);
+        _handbook = new(null!, templates, new ItemConfig
+        {
+            Blacklist = [], LootableItemBlacklist = [], RewardItemBlacklist = [], RewardItemTypeBlacklist = [],
+            BossItems = [], HandbookPriceOverride = [], CustomItemGlobalPresets = [],
+        }, new SptCloner());
         _levels = new(templates, _globals, SptService<ItemHelper>(templates));
         services.AddSingleton(_levels);
         services.AddSingleton(SptService<RagfairOfferService>(_holder));
@@ -315,6 +328,43 @@ public class SearchIntegrationTests
         {
             _globals.Configuration.RagFair.RagfairMinUserLevelByCategory = false;
         }
+    }
+
+    [TestCase(CurrencyType.USD)]
+    [TestCase(CurrencyType.EUR)]
+    public async Task CurrencyExchangeOffersFollowTraderAccessAcrossSearchCountsAndLookup(CurrencyType currency)
+    {
+        RegisterTrader();
+        var template = currency.GetCurrencyTpl();
+        var exchange = _market.Offer(template: template);
+        var controller = CreateController(Money.ROUBLES, exchange);
+        var request = new SearchRequestData
+        {
+            HandbookId = template, BuildCount = 0, BuildItems = [], Limit = 15, UpdateOfferCount = true, RemoveBartering = true,
+        };
+
+        await _market.SetFilter(_market.Session, true);
+        _market.Profile.Info!.Level = MarketLevel - 1;
+        var visible = controller.GetOffers(_market.Session, request);
+        var offer = visible.Offers!.Single();
+        Assert.That(offer.Id, Is.EqualTo(exchange.Id));
+        Assert.That(visible.OffersCount, Is.EqualTo(1));
+        Assert.That(visible.Categories![template], Is.EqualTo(1));
+        var lookup = new GetRagfairOfferByIdRequest { Id = offer.InternalId };
+        Assert.That(controller.GetOfferByInternalId(_market.Session, lookup)?.Id, Is.EqualTo(exchange.Id));
+
+        _market.TraderInfo.LoyaltyLevel = 1;
+        Assert.That(controller.GetOfferByInternalId(_market.Session, lookup), Is.Null);
+        var hidden = controller.GetOffers(_market.Session, request);
+        Assert.That(hidden.Offers, Is.Empty);
+        Assert.That(hidden.OffersCount, Is.Zero);
+        Assert.That(hidden.Categories!.ContainsKey(template), Is.False);
+
+        await _market.SetFilter(_market.Session, false);
+        var unfiltered = controller.GetOffers(_market.Session, request);
+        Assert.That(unfiltered.Offers!.Single().Id, Is.EqualTo(exchange.Id));
+        Assert.That(unfiltered.Categories![template], Is.EqualTo(1));
+        Assert.That(controller.GetOfferByInternalId(_market.Session, lookup)?.Id, Is.EqualTo(exchange.Id));
     }
 
     [Test]
@@ -594,11 +644,6 @@ public class SearchIntegrationTests
     private RagfairController CreateController(MongoId requiredItem, params RagfairOffer[] offers)
     {
         // Build an isolated market from an in-memory profile, offer index and flea settings.
-        var payment = new PaymentHelper(new InventoryConfig
-        {
-            CustomMoneyTpls = [], DeprioritisedMoneyContainers = [], SkillGainMultipliers = [], RandomLootContainers = [],
-            SealedAirdropContainer = null!,
-        });
         AddProfile(_market);
         for (var index = 0; index < offers.Length; index++)
         {
@@ -608,9 +653,9 @@ public class SearchIntegrationTests
             _holder.AddOffer(offer);
         }
         var offerService = SptService<RagfairOfferService>(_holder);
-        var requiredItems = new RagfairRequiredItemsService(offerService, payment);
-        var offerHelper = SptService<RagfairOfferHelper>(_globals, _fleaConfig, offerService, requiredItems, _levels, new SptCloner(), new TimeUtil());
-        var fleaHelper = SptService<RagfairHelper>(_traders, _fleaConfig, _assorts);
+        var requiredItems = new RagfairRequiredItemsService(offerService, _payment);
+        var offerHelper = SptService<RagfairOfferHelper>(_globals, _fleaConfig, offerService, requiredItems, _levels, _payment, new SptCloner(), new TimeUtil());
+        var fleaHelper = SptService<RagfairHelper>(_traders, _fleaConfig, _assorts, _handbook);
         return SptService<RagfairController>(_globals, _profiles, fleaHelper, new RagfairSortHelper(null!), offerHelper, offerService, _levels,
             _categories, SptService<TraderHelper>(_traders));
     }
