@@ -9,7 +9,7 @@
         <Authors>Liquidwarp</Authors>
         <ModName>HideLockedFlea</ModName>
         <ModGuidPrefix>net.liquidwarp</ModGuidPrefix>
-        <Version>2.0.0</Version>
+        <Version>2.0.1</Version>
         <ServerSPTVersion>~5.0</ServerSPTVersion>
         <ClientSPTVersion>~5.0</ClientSPTVersion>
         <Product>$(ModName)</Product>
