@@ -36,6 +36,53 @@ public class FilterSettingsTests
     }
 
     [Test]
+    public void ApplyAndResetFollowOnlyTheirOwnWindowAcrossReopens()
+    {
+        var all = new Window(EViewListType.AllOffers);
+        var wish = new Window(EViewListType.WishList);
+        var first = all.Bind();
+        var second = wish.Bind();
+        all.Checked = true;
+        first.Apply();
+        first.Apply();
+        Assert.That(all.Refreshes, Is.EqualTo(1));
+        Assert.That(wish.Refreshes, Is.Zero);
+        Assert.That(HideLockedSetting.Get(EViewListType.AllOffers), Is.True);
+        Assert.That(HideLockedSetting.Get(EViewListType.WishList), Is.False);
+
+        wish.Checked = true;
+        second.Apply();
+        first.Reset();
+        Assert.That(HideLockedSetting.Get(EViewListType.AllOffers), Is.False);
+        Assert.That(HideLockedSetting.Get(EViewListType.WishList), Is.True);
+        Assert.That(wish.Refreshes, Is.EqualTo(1));
+
+        // EFT can show the same window for another view without running Awake again.
+        all.View = EViewListType.WishList;
+        first.Reset();
+        Assert.That(HideLockedSetting.Get(EViewListType.WishList), Is.False);
+        Assert.That(all.Refreshes, Is.EqualTo(3));
+        first.Apply();
+        Assert.That(HideLockedSetting.Get(EViewListType.WishList), Is.True);
+        Assert.That(HideLockedSetting.Get(EViewListType.AllOffers), Is.False);
+        Assert.That(all.Refreshes, Is.EqualTo(4));
+        wish.Closed = true;
+        second.Reset();
+        Assert.That(HideLockedSetting.Get(EViewListType.WishList), Is.True);
+        Assert.That(wish.Refreshes, Is.EqualTo(1));
+    }
+
+    private sealed class Window(EViewListType view)
+    {
+        internal EViewListType View = view;
+        internal bool Checked, Closed;
+        internal int Refreshes;
+
+        internal (Action Apply, Action Reset) Bind() => FilterWindowAwakePatch.Listeners(
+            () => Closed ? null : this, w => w.View, () => Checked, w => w.Refreshes++);
+    }
+
+    [Test]
     public void ApplyingOnlyRefreshesOnChangesAndPreservesTheOtherView()
     {
         Assert.That(HideLockedSetting.Set(EViewListType.AllOffers, false), Is.False);

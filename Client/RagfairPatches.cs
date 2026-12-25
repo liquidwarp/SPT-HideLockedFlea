@@ -114,19 +114,33 @@ public class FilterWindowAwakePatch : ModulePatch
     public static void Prefix(RagfairFilterWindow __instance)
     {
         var toggle = FleaFilterServices.DuplicateToggle(__instance._onlyFunctional, ToggleName, Label);
+        // The window owns both button events. Avoid keeping it alive through its listeners.
+        var owner = new Il2CppSystem.WeakReference(__instance);
+        var listeners = Listeners(CurrentMarket, market => market.FilterRule.ViewListType,
+            () => toggle.isOn, market => market.ForceNextUpdate = true);
+        __instance._applyButton.OnClick.AddListener(listeners.Apply);
+        __instance._resetButton.OnClick.AddListener(listeners.Reset);
 
-        __instance._applyButton.OnClick.AddListener(() =>
+        RagFair? CurrentMarket()
         {
-            var ragfair = __instance._ragfair;
-            if (HideLockedSetting.Set(ragfair.FilterRule.ViewListType, toggle.isOn))
-                ragfair.ForceNextUpdate = true;
-        });
-        __instance._resetButton.OnClick.AddListener(() =>
+            var window = owner.Target?.TryCast<RagfairFilterWindow>();
+            return window == null ? null : window._ragfair;
+        }
+    }
+
+    internal static (Action Apply, Action Reset) Listeners<T>(Func<T?> owner,
+        Func<T, EViewListType> view, Func<bool> selected, Action<T> refresh) where T : class
+    {
+        return (() => UpdateFilter(reset: false), () => UpdateFilter(reset: true));
+
+        void UpdateFilter(bool reset)
         {
-            var ragfair = __instance._ragfair;
-            if (HideLockedSetting.Reset(ragfair.FilterRule.ViewListType))
-                ragfair.ForceNextUpdate = true;
-        });
+            var market = owner();
+            if (market == null) return;
+            var current = view(market);
+            if (reset ? HideLockedSetting.Reset(current) : HideLockedSetting.Set(current, selected()))
+                refresh(market);
+        }
     }
 }
 
