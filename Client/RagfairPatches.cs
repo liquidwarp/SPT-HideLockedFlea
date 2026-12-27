@@ -101,6 +101,64 @@ public class RagfairScreenClosePatch : ModulePatch
     public static void Postfix() => HideLockedSetting.ClearCurrent();
 }
 
+// Each offer list owns its own warning row, reused by EFT for several market statuses.
+internal sealed class UnlockBanner<T>(T warning, Func<T, bool> remove, Func<T, bool> contains, Action<int, T> insert)
+{
+    internal bool RemovedByMod { get; private set; }
+
+    internal void Refresh(bool hide, RagFair.ERagFairStatus status, int offerCount)
+    {
+        if (status != RagFair.ERagFairStatus.LevelCapped || offerCount == 0)
+        {
+            RemovedByMod = false;
+            return;
+        }
+
+        if (hide)
+        {
+            // EFT may add the row back on any refresh. A missing row doesn't undo an earlier removal.
+            if (remove(warning)) RemovedByMod = true;
+            return;
+        }
+
+        if (!RemovedByMod) return;
+        RemovedByMod = false;
+        if (!contains(warning)) insert(0, warning);
+    }
+}
+
+public class UnlockBannerPatch : ModulePatch
+{
+    protected override MethodBase GetTargetMethod() =>
+        AccessTools.DeclaredMethod(typeof(OfferViewList), nameof(OfferViewList.ManageOffers), [typeof(OffersWithNodes)]);
+
+    [PatchPostfix]
+    public static void Postfix(OfferViewList __instance, OffersWithNodes offers)
+    {
+        var setting = Plugin.HideUnlockBanner;
+        var rows = __instance._offersData;
+        var banner = new UnlockBanner<Data>(__instance._availabilityWarning, rows.Remove, rows.Contains, rows.Insert);
+        var lifetime = __instance._disposableContainer;
+
+        // EFT inserts the warning into the scroller's rows when the source offers change.
+        // Subscribe after EFT and edit only the rows so the scroller reclaims the space.
+        void Refresh()
+        {
+            if (!setting.Value && !banner.RemovedByMod) return;
+            if (__instance == null || __instance._offersData != rows ||
+                __instance._ragfair is not { } market) return;
+
+            banner.Refresh(setting.Value, market.Status, offers.Count);
+        }
+
+        void SettingChanged(object? sender, EventArgs args) => Refresh();
+        lifetime.AddDisposable(destroy: offers.ItemsChanged.Subscribe(Refresh));
+        setting.SettingChanged += SettingChanged;
+        lifetime.AddDisposable(destroy: () => setting.SettingChanged -= SettingChanged);
+        Refresh();
+    }
+}
+
 public class FilterWindowAwakePatch : ModulePatch
 {
     private const string Label = "Hide locked offers";

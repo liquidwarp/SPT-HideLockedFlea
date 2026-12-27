@@ -12,7 +12,8 @@ public class PatchBindingTests
     [TestCase(0x195F903, 0x1938E30, "ToggleFilterWindow opens Show(RagFair)")]
     [TestCase(0x193A8AE, 0x191DB90, "Apply remembers the active rule")]
     [TestCase(0x193AA74, 0x191DB90, "Reset remembers the default rule")]
-    public void Build48982StillCallsThePatchedFilterMethod(int callRva, int targetRva, string action)
+    [TestCase(0x1956653, 0x1956A90, "OfferViewList.Show binds the offer list")]
+    public void Build48982StillCallsThePatchedMethod(int callRva, int targetRva, string action)
     {
         var install = Environment.GetEnvironmentVariable("HIDELOCKEDFLEA_TEST_SPT_PATH")!;
         using var stream = File.OpenRead(Path.Combine(install, "GameAssembly.dll"));
@@ -77,7 +78,8 @@ public class PatchBindingTests
             Assert.That(targets, Is.EquivalentTo(new[]
             {
                 "RagFair.GetOffers(Boolean, FilterRule)", "BackendRequestParams.CreateFromLegacyParams(SendRequest)",
-                "RagFair.SaveRuleAsDefault()", "RagfairScreen.Close()", "RagfairFilterWindow.Awake()", "RagfairFilterWindow.Show(RagFair)"
+                "RagFair.SaveRuleAsDefault()", "RagfairScreen.Close()", "RagfairFilterWindow.Awake()", "RagfairFilterWindow.Show(RagFair)",
+                "OfferViewList.ManageOffers(OffersWithNodes)"
             }));
         }
         finally

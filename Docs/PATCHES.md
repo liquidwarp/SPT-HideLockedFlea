@@ -1,6 +1,6 @@
 # Harmony patch inventory
 
-Hide Locked Flea patches **6 client and 5 server targets** on SPT 5.0. Native call sites were checked on BE `64eb88e` (EFT 48982). [Client registration](../Client/Plugin.cs) · [Server registration](../Server/Mod.cs)
+Hide Locked Flea patches **7 client and 5 server targets** on SPT 5.0. Native call sites were checked on EFT 48982. [Client registration](../Client/Plugin.cs) · [Server registration](../Server/Mod.cs)
 
 ## Client filter window and preferences
 
@@ -14,6 +14,16 @@ Each flea view defaults to off until a preference is saved. **Remember selected*
 | `RagfairScreenClosePatch` | `RagfairScreen.Close()` | Postfix | Clears the current choices so the next visit reads the saved defaults. |
 
 On build 48982, `RagfairScreen.ToggleFilterWindow` inlines the two-argument positioning overload and calls `Show(RagFair)` at RVA `0x195F903`. Apply and Reset call `SaveRuleAsDefault` at `0x193A8AE` and `0x193AA74`. The screen’s `Close` override clears the saved-rule dictionary inline, so patching `RagFair.ClearSavedFilters` would miss screen closure. The client tests check the three direct calls in the installed native binary as well as the wrapper bindings. [Binding and native call tests](../Tests/Client/PatchBindingTests.cs)
+
+## Client unlock level banner
+
+The [F12 setting](../Client/Plugin.cs) hides the unlock level banner by default. EFT uses the same warning row for a level lock, a ban and a disabled market. The [banner patch](../Client/RagfairPatches.cs) checks `RagFair.ERagFairStatus.LevelCapped` so it works across languages and server unlock levels.
+
+| Patch | Target | Hook | Feature |
+| --- | --- | --- | --- |
+| `UnlockBannerPatch` | `OfferViewList.ManageOffers(OffersWithNodes)` | Postfix | Removes the level warning from the displayed rows after EFT updates them. Turning the setting off restores the row if it still applies. |
+
+On build 48982, `OfferViewList.Show` calls `ManageOffers` at RVA `0x1956653`. EFT subscribes to `offers.ItemsChanged` and inserts the warning at index zero for a nonempty list when the market is unavailable. The patch subscribes after EFT and edits only the scroller’s rows. Each list tracks whether the mod removed its warning. Empty results or a change away from the level lock cancel restoration. The list’s disposable container releases both listeners on rebind or close. [Banner behavior tests](../Tests/Client/UnlockBannerTests.cs) · [Native call test](../Tests/Client/PatchBindingTests.cs)
 
 ## Client flea requests
 
